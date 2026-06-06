@@ -1,0 +1,200 @@
+version: '3.8'
+
+services:
+
+  # ─────────────────────────────────────────
+  # INFRASTRUCTURE
+  # ─────────────────────────────────────────
+  redis:
+    image: redis:latest
+    container_name: redis-netflix
+    ports:
+      - "6379:6379"
+    networks:
+      - netflix-network
+
+  mysql:
+    image: mysql:8.0
+    container_name: mysql-netflix
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: content_db
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./init-db:/docker-entrypoint-initdb.d  # Creates auth_db on first startup
+    networks:
+      - netflix-network
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - netflix-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - netflix-network
+
+
+  # ─────────────────────────────────────────
+  # JAVA MICROSERVICES
+  # ─────────────────────────────────────────
+  
+  content-service:
+    build:
+      context: ./content-service
+    container_name: content-service
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/content_db
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=root
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+    depends_on:
+      - mysql
+      - kafka
+    networks:
+      - netflix-network
+
+  video-service:
+    build:
+      context: ./video-service
+    container_name: video-service
+    ports:
+      - "8082:8082"
+    environment:
+      - AWS_ACCESS_KEY=${AWS_ACCESS_KEY}
+      - AWS_SECRET_KEY=${AWS_SECRET_KEY}
+      - AWS_REGION=${AWS_REGION}
+      - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+    depends_on:
+      - kafka
+    networks:
+      - netflix-network
+
+  encoding-service:
+    build:
+      context: ./encoding-service
+    container_name: encoding-service
+    ports:
+      - "8083:8083"
+    environment:
+      - AWS_ACCESS_KEY=${AWS_ACCESS_KEY}
+      - AWS_SECRET_KEY=${AWS_SECRET_KEY}
+      - AWS_REGION=${AWS_REGION}
+      - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - FFMPEG_PATH=/usr/bin/ffmpeg   # Uses FFmpeg installed inside the Docker container
+      - TEMP_DIR=/temp/encoding
+    volumes:
+      - C:/temp/encoding:/temp/encoding  # Keeps temp files on Windows host to prevent filling up Docker disk
+    depends_on:
+      - kafka
+    networks:
+      - netflix-network
+
+  streaming-service:
+    build:
+      context: ./streaming-service
+    container_name: streaming-service
+    ports:
+      - "8084:8084"
+    environment:
+      - AWS_ACCESS_KEY=${AWS_ACCESS_KEY}
+      - AWS_SECRET_KEY=${AWS_SECRET_KEY}
+      - AWS_REGION=${AWS_REGION}
+      - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SPRING_DATA_REDIS_HOST=redis
+      - SPRING_DATA_REDIS_PORT=6379
+    depends_on:
+      - kafka
+      - redis
+    networks:
+      - netflix-network
+
+  auth-service:
+    build:
+      context: ./auth-service
+    container_name: auth-service
+    ports:
+      - "8085:8085"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/auth_db
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=root
+      - JWT_SECRET=${JWT_SECRET:-my-super-secret-key-that-should-be-at-least-256-bits-long-for-hs256}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+    depends_on:
+      - mysql
+    networks:
+      - netflix-network
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - JWT_SECRET=${JWT_SECRET:-my-super-secret-key-that-should-be-at-least-256-bits-long-for-hs256}
+      # In Docker, services talk to each other by container name, not localhost
+      - AUTH_SERVICE_URL=http://auth-service:8085
+      - CONTENT_SERVICE_URL=http://content-service:8081
+      - VIDEO_SERVICE_URL=http://video-service:8082
+      - STREAMING_SERVICE_URL=http://streaming-service:8084
+    depends_on:
+      - content-service
+      - video-service
+      - streaming-service
+      - auth-service
+    networks:
+      - netflix-network
+
+
+  # ─────────────────────────────────────────
+  # REACT FRONTEND
+  # ─────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+    container_name: streamflix-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - netflix-network
+
+
+volumes:
+  mysql-data:
+
+networks:
+  netflix-network:
+    driver: bridge
+

@@ -1,0 +1,50 @@
+spring:
+  application:
+    name: auth-service
+
+  # ── Database: separate auth_db for users ──
+  datasource:
+    url: jdbc:mysql://localhost:3306/auth_db
+    username: root
+    password: root
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+
+  # ── OAuth2 Client: Google Sign-In ──
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID}
+            client-secret: ${GOOGLE_CLIENT_SECRET}
+            scope: openid, profile, email
+            redirect-uri: "http://localhost:5173/login/oauth2/code/{registrationId}"
+
+server:
+  port: 8085
+  forward-headers-strategy: framework
+
+razorpay:
+  key-id: ${RAZORPAY_KEY_ID}
+  key-secret: ${RAZORPAY_KEY_SECRET}
+
+# ── JWT Configuration ──
+jwt:
+  secret: ${JWT_SECRET:my-super-secret-key-that-should-be-at-least-256-bits-long-for-hs256}
+  expiration-ms: 86400000   # 24 hours in milliseconds
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info
+
+

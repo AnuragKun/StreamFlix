@@ -1,0 +1,83 @@
+server:
+  port: 8080
+
+# ── JWT Configuration (same secret as auth-service!) ──
+jwt:
+  secret: ${JWT_SECRET:my-super-secret-key-that-should-be-at-least-256-bits-long-for-hs256}
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    # Disable features we don't use
+    discovery:
+      enabled: false
+    loadbalancer:
+      enabled: false
+
+    # ── Route Definitions ──
+    # Each route maps a URL pattern to a backend microservice.
+    # The gateway receives ALL requests on port 8080 and forwards
+    # them to the correct service based on the path.
+    #
+    # HOW THIS WORKS IN DOCKER vs LOCAL:
+    #   LOCAL:  uri defaults to http://localhost:8081 (runs on your machine)
+    #   DOCKER: docker-compose.yml overrides with http://content-service:8081 (container name)
+    gateway:
+      server:
+        webflux:
+          # Global CORS — allows the React frontend to call the gateway
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origins:
+                  - "http://localhost:5173"
+                  - "http://localhost:3000"
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - DELETE
+                  - OPTIONS
+                allowed-headers: "*"
+                allow-credentials: true
+
+          routes:
+            # ── Auth Service Routes ──
+            - id: auth-service
+              uri: ${AUTH_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/auth/**, /api/v1/payments/**
+              filters:
+                - RewritePath=/auth/(?<segment>.*), /auth/${segment}
+
+            # ── OAuth2 Routes (must pass through to auth-service) ──
+            - id: auth-oauth2
+              uri: ${AUTH_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/oauth2/**, /login/oauth2/**
+
+            # ── Content Service Routes ──
+            - id: content-service
+              uri: ${CONTENT_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/movies/**
+
+            # ── Video Service Routes ──
+            - id: video-service
+              uri: ${VIDEO_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/videos/**
+
+            # ── Streaming Service Routes ──
+            - id: streaming-service
+              uri: ${STREAMING_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/v1/stream/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, gateway

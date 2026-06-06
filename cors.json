@@ -1,0 +1,10 @@
+{
+  "CORSRules": [
+    {
+      "AllowedHeaders": ["*"],
+      "AllowedMethods": ["GET", "HEAD", "PUT", "POST", "DELETE"],
+      "AllowedOrigins": ["*"],
+      "ExposeHeaders": ["ETag", "Content-Length", "Content-Range", "Content-Type", "Accept-Ranges"]
+    }
+  ]
+}
